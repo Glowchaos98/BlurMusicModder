@@ -1,0 +1,14 @@
+# Blur Music Modder - Requirements
+# Core dependencies
+numpy>=1.21.0
+numba>=0.56.0
+Pillow>=9.0.0
+
+# GUI dependencies
+customtkinter>=5.2.0
+
+# Build dependencies (for creating .exe)
+pyinstaller>=5.13.0
+
+# Optional: for better tkinter experience on Windows
+# pywin32>=306 (only on Windows)
