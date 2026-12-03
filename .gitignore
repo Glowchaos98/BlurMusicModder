@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.installed.cfg
+
+# Build artifacts
+build/
+dist/
+*.spec
+*.manifest
+release/BlurMusicModder/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+.env
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local logs and caches
+*.log
+blur_music_modder_log_*.txt
+blur_music_cache/
+.blur_music_backup/
+.blur_music_shim/
+
+# Game data and audio must never be committed
+Blur_musiques/
+blur_extracted/
+Blur_test/
+*.baf
+*.pak
+*.dat
+*.exe_original
+
+# Do not ignore the portable release archive
+!release/BlurMusicModder-*.zip

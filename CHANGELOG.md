@@ -1,0 +1,22 @@
+# Changelog
+
+## 1.4.0 - 2026-12-02
+
+- Added a one-click customizable start-screen music flow: opening theme,
+  Press Start loop, transition fill, and loading loop.
+- Kept the vanilla start-screen loop timing (scripts, `StartDelay`, and
+  loop/sync handshake) so the Press Start music starts like the retail game.
+- The transition-to-opening interval now follows the transition clip length:
+  the silent `menu_timing` sync track is resized to the fill duration, so the
+  opening theme starts when the custom fill ends.
+- Added packed-copy patching for Blur REBORN and normal `.pak` installs, with
+  read-back verification and automatic rollback on failure.
+- Added menu-music modes, playlist management, backups, restore buttons, and
+  standalone PyInstaller packaging.
+- Added the GitHub-ready source tree, MIT license, portable Windows release
+  archive, contributor notes, and a Windows Actions build workflow.
+
+## Earlier
+
+- Initial GUI and backend builds used during development. See the repository
+  history for details.
