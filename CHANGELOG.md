@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.1 - 2026-12-05
+
+- Race music now always uses Blur's vanilla controller selector draw
+  (`InGameMusicSelectorIndex`) instead of a build-time precomputed shuffle
+  order.
+- Menu music add and replace modes both feed the vanilla `MenuMusicSelector`;
+  `MenuStartScript` draws a random entry each time the menu starts.
+- Menu replace mode now accepts multiple tracks and puts all of them in the
+  vanilla menu rotation instead of using only the first file.
+- Replaced the Shuffle Mode checkbox with an always-on vanilla-shuffle label.
+  The old Reshuffle Only button is now **Rebuild Last** and no longer creates a
+  custom shuffle order.
+- Added build-time checks that every menu selector value has a playable case
+  and that custom menu objects are reachable from `MenuStartScript`.
+
 ## 1.4.0 - 2026-12-02
 
 - Added a one-click customizable start-screen music flow: opening theme,

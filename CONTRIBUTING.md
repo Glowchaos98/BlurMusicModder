@@ -51,6 +51,21 @@ The current default is vanilla Press Start loop/fill timing with a custom
 opening, but the transition fill can be replaced and drives the following
 opening delay automatically.
 
+## Shuffle rules
+
+Do not reintroduce a build-time track order. Race music must keep Blur's
+vanilla `InGameMusicSelectorIndex` draw in `RaceStartScript` and
+`InGameLicensedMusicNextTrackScript`. Menu music must keep the vanilla
+`MenuMusicSelector` draw in `MenuStartScript`.
+
+- Add-mode menu tracks are appended as extra selector entries; original menu
+  loops stay in rotation.
+- Replace-mode menu files reuse the four original loop entries, then append any
+  extras. Every selector value must have a play case and every custom object
+  must be reachable.
+- There must be no `InGameMusicShuffleIndex` or other custom shuffle variable in
+  the generated controller.
+
 ## Build the executable
 
 ```bat
@@ -68,24 +83,32 @@ Before opening a pull request or publishing a release:
 
 1. Launch the GUI and confirm both Game and Source folders are detected.
 2. Build a small playlist and check the game starts with the modified music.
-3. Replace a start-screen transition clip with a different length and confirm
+3. Verify race tracks are reachable through `InGameMusicSelectorIndex` and that
+   `RaceStartScript`/`InGameLicensedMusicNextTrackScript` still draw it; there
+   must be no `InGameMusicShuffleIndex`.
+4. Test menu add mode and menu replace mode with multiple files. Every
+   `MenuMusicSelector` value must have a play case and lead to a custom loop.
+5. Replace a start-screen transition clip with a different length and confirm
    the opening starts when that clip ends.
-4. Test **Restore Original Music**.
-5. If testing packed mode, build, verify all three paks, then test
+6. Test **Restore Original Music**.
+7. If testing packed mode, build, verify all three paks, then test
    **Restore Packed Paks**.
-6. Close Blur and the modder before copying or zipping release files.
-7. Do not include `%LOCALAPPDATA%` config, logs, game data, or backups in a
+8. Close Blur and the modder before copying or zipping release files.
+9. Do not include `%LOCALAPPDATA%` config, logs, game data, or backups in a
    release archive.
 
 ## Release packaging
 
 1. Update `APP_VERSION` in `BlurMusicModder\main.py` and `CHANGELOG.md`.
-2. Rebuild the executable with `build_exe.py`.
-3. Smoke-test the built exe from `dist\BlurMusicModder\`.
-4. Zip the `BlurMusicModder` folder into
+2. Keep the two backend copies hash-identical: `blur-re-main\` and
+   `BlurMusicModder-GitHub\blur-re-main\`.
+3. Rebuild the executable with `build_exe.py` from the GitHub-ready tree.
+4. Smoke-test the built exe from `dist\BlurMusicModder\`.
+5. Zip the `BlurMusicModder` folder into
    `release\BlurMusicModder-<version>-win64.zip`.
-5. Add the SHA-256 checksum to `release\README.md`.
-6. The prepared archive is in `release/` for local sharing. For GitHub, attach
+6. Update `release\README.md`, `release\README_FIRST.txt`, and
+   `release\SHA256SUMS.txt` with the new filename and SHA-256 checksum.
+7. The prepared archive is in `release/` for local sharing. For GitHub, attach
    it as a Release asset if you prefer not to commit the ~57 MB zip to the
    source history; `.gitignore` allows either approach.
 

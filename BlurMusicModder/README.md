@@ -12,12 +12,12 @@ A Windows desktop app that replaces Blur's race and menu music with your own tra
 - **Folder pickers** - change the game folder, pristine data folder, and optional packed copy from the window; no config editing.
 - **Playlist folders** - every subfolder is a playlist; select several to combine them.
 - **Manage Songs** - add, replace, or remove individual songs in a playlist. Removed songs are moved to `.removed`, not deleted.
-- **Menu music control** - keep the original menu loop, add custom looping tracks, replace it with one track, or remove menu music entirely.
+- **Menu music control** - keep the original menu loop, add custom looping tracks, replace the rotation with one or more custom tracks, or remove menu music entirely.
 - **Start-screen and loading music control** - replace the four clips independently: opening theme, Press Start loop, transition fill, and loading-screen loop.
 - **Automatic backup** - the modified game files (including both menu banks) are copied before the first install.
 - **Packed-copy auto-patch** - select a Blur REBORN / `.pak` copy and its music paks are patched after every build.
 - **Restore buttons** - put the original loose files or packed paks back at any time.
-- **Reshuffle without re-encoding** - new random order in seconds.
+- **Vanilla selector shuffle** - Blur's own menu and race selectors randomly pick from the custom tracks; no custom shuffle order is baked into the build.
 - **Game effects toggle** - keep Blur's ducking/muffle/nitro filters (recommended) or strip them.
 - **Quality option** - normal PS-ADPCM (game format) or uncompressed PCM16.
 - **Standalone executable** - no Python install needed to run the app.
@@ -132,11 +132,11 @@ Use the **Menu music** row in **Options**:
 | Mode | What it does |
 |---|---|
 | **Keep original** | Leaves the original menu loop alone. This is the default. |
-| **Add custom tracks** | Appends your files as extra menu loops while keeping the original menu music in rotation. |
-| **Replace menu music** | Points all normal menu loops at the first custom file. Other files in the folder are ignored for this build. |
+| **Add custom tracks** | Appends your files as extra entries in Blur's `MenuMusicSelector`, keeping the original menu music in rotation. |
+| **Replace menu music** | Replaces the four original menu-loop entries with your custom files and appends any extras, so the menu rotates only custom tracks. |
 | **Remove menu music** | Silences the menu loops. Race-finish cues are left alone. |
 
-**Choose Files...** copies tracks into `_menu_music`; **Open Folder** opens it. Up to 28 custom menu tracks can be added. The menu bank is rebuilt on every build, so switching back to **Keep original** restores the pristine menu music. If your source extraction has no `menumusic.baf`, the app uses the game's bank for the first build and keeps the pre-install backup as the pristine copy for later builds.
+**Choose Files...** copies tracks into `_menu_music`; **Open Folder** opens it. Up to 28 custom menu tracks can be used. Both custom modes feed the vanilla `MenuMusicSelector`, so `MenuStartScript` draws one entry at random each time the menu starts. The menu bank is rebuilt on every build, so switching back to **Keep original** restores the pristine menu music. If your source extraction has no `menumusic.baf`, the app uses the game's bank for the first build and keeps the pre-install backup as the pristine copy for later builds.
 
 The menu-music modes only affect the main menu rotation. The start-screen and loading clips are controlled separately below.
 
@@ -169,7 +169,7 @@ Both menu banks are rebuilt on every build, so clearing a slot restores the orig
 
 - **Game Effects** - keeps Blur's in-race filters (power-up ducking, wreck muffle, nitro low-pass). Leave it on for the normal game feel.
 - **High Quality** - uncompressed PCM16 instead of PS-ADPCM. About 4x larger, no codec loss. Use it if you hear artefacts.
-- **Shuffle Mode** - looping shuffle with a new order on each preparation.
+- **Shuffle** - always on through Blur's native selectors. Race music is redrawn when a race starts and when a track ends; menu music is redrawn when the menu starts.
 - **Menu music** - choose Keep original, Add custom tracks, Replace menu music, or Remove menu music.
 - **Start screen** - click **Customize...** to replace any of the four start-screen/loading clips independently.
 
@@ -178,14 +178,14 @@ Both menu banks are rebuilt on every build, so clearing a slot restores the orig
 1. Decodes each track with ffmpeg to 48 kHz stereo and normalises it to -9 LUFS.
 2. Encodes it to PS-ADPCM (Blur's codec 7). Encoded files are cached, so rebuilding is fast.
 3. Appends the new tracks to `audio\ingamemusic.baf`.
-4. Rebuilds `audio\dat\music_controller.dat` (track objects, mixers, selectors, scripts).
+4. Rebuilds `audio\dat\music_controller.dat` and feeds race tracks into Blur's vanilla `InGameMusicSelectorIndex` draw. The menu build below adds custom tracks to `MenuMusicSelector`.
 5. Rebuilds `audio\dat\finalsubmix.dat` (wreck/perk/nitro filters).
 6. Applies the menu-music mode and writes `audio\menumusic.baf`.
 7. Applies the four start-screen/loading slots and writes `audio\menumusic.baf` plus `audio\menumusic_ns.baf`.
 8. Copies the built files into the game folder, after backing up the originals.
 9. If a **Packed copy** is selected, patches and verifies its three music paks.
 
-**Reshuffle Only** repeats steps 3-9 with a new random order, without re-encoding the audio.
+**Rebuild Last** repeats the last build and install without reselecting folders. The game still chooses the next track at runtime through its vanilla selectors, so there is no build-time shuffle order to regenerate.
 
 ## Backup and restore
 

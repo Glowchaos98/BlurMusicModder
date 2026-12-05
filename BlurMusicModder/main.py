@@ -20,7 +20,7 @@ from datetime import datetime
 
 # ─── Configuration ──────────────────────────────────────────────
 APP_NAME = "Blur Music Modder"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 WINDOW_WIDTH = 900
 WINDOW_HEIGHT = 700
 
@@ -840,11 +840,14 @@ def ensure_backup():
     return backup
 
 
-def build_mod(folders, effects, pcm16, shuffle):
-    """make_music.build with explicit output folder."""
+def build_mod(folders, effects, pcm16):
+    """make_music.build with explicit output folder.
+
+    Race and menu tracks use Blur's vanilla selector draws; there is no
+    build-time shuffle order to pass.
+    """
     return make_music.build([str(f) for f in folders],
                             out=make_music.OUT,
-                            shuffle=shuffle,
                             effects=effects,
                             pcm16=pcm16)
 
@@ -1284,7 +1287,6 @@ class BlurMusicModderApp:
         self.selected_folders = []
         self.effects_enabled = True
         self.high_quality = False
-        self.shuffle_mode = True
         self.packed_root = None
         saved_packed = load_config().get("packed_root")
         if saved_packed:
@@ -1492,12 +1494,11 @@ class BlurMusicModderApp:
             variable=self.hq_var)
         self.hq_cb.grid(row=0, column=1, sticky="w", padx=12, pady=2)
         
-        # Shuffle mode checkbox
-        self.shuffle_var = self.create_boolean_var(self.shuffle_mode)
-        self.shuffle_cb = self.create_checkbox(options_grid,
-            "🔀 Shuffle Mode",
-            variable=self.shuffle_var)
-        self.shuffle_cb.grid(row=0, column=2, sticky="w", padx=12, pady=2)
+        # Shuffle is always handled by Blur's native menu and race selectors.
+        self.shuffle_label = self.create_label(options_grid,
+            "🔀 Vanilla shuffle (menu + race)",
+            font_size=10, color="gray")
+        self.shuffle_label.grid(row=0, column=2, sticky="w", padx=12, pady=2)
         
         # Menu music controls
         menu_label = self.create_label(options_grid, "🎵 Menu music:",
@@ -1565,11 +1566,11 @@ class BlurMusicModderApp:
             font_size=13, bold=True, primary=True)
         self.build_btn.pack(side="left", padx=10, expand=True)
         
-        # Reshuffle button
-        self.reshuffle_btn = self.create_button(btn_frame, "🔀 Reshuffle Only",
-            command=self.reshuffle_only, width=150, height=36,
+        # Rebuild the last selection without choosing folders again.
+        self.rebuild_btn = self.create_button(btn_frame, "🔁 Rebuild Last",
+            command=self.rebuild_last, width=150, height=36,
             font_size=12)
-        self.reshuffle_btn.pack(side="left", padx=10, expand=True)
+        self.rebuild_btn.pack(side="left", padx=10, expand=True)
         
         # Open install folder button
         self.open_test_btn = self.create_button(btn_frame, "📂 Open Game Folder",
@@ -1841,9 +1842,7 @@ class BlurMusicModderApp:
 
     def _update_menu_controls(self):
         mode = self.menu_mode_key
-        text = ("Add Files..." if mode == "add"
-                else "Choose File..." if mode == "replace"
-                else "Choose Files...")
+        text = "Add Files..." if mode == "add" else "Choose Files..."
         self._set_label_text(self.menu_choose_btn, text)
         self._set_widget_state(self.menu_choose_btn, mode in ("add", "replace"))
         self.refresh_menu_status()
@@ -1857,12 +1856,9 @@ class BlurMusicModderApp:
             text = "Original menu music"
         elif mode == "remove":
             text = "Menu loops will be silenced"
-        elif mode == "add":
+        else:
             text = (f"{len(tracks)} custom track(s) in rotation"
                     if tracks else "No custom tracks yet")
-        else:
-            text = (f"Using: {tracks[0].name}" if tracks
-                    else "Choose one audio file")
         self._set_label_text(self.menu_status_label, text)
 
     def menu_tracks(self):
@@ -1915,45 +1911,45 @@ class BlurMusicModderApp:
         filetypes = [("Audio files", "*.mp3 *.wav *.flac *.ogg *.m4a"),
                      ("All files", "*.*")]
         if mode == "replace":
-            selected = filedialog.askopenfilename(
+            selected = filedialog.askopenfilenames(
                 parent=self.root,
-                title="Choose the replacement menu-music track",
+                title="Choose the replacement menu-music tracks",
                 initialdir=str(menu_dir),
                 filetypes=filetypes)
             if not selected:
                 return
-            selected = Path(selected)
+            selected = list(dict.fromkeys(Path(path) for path in selected))
             existing = audio_files_in(menu_dir)
-            try:
-                keep = (selected.resolve()
-                        if selected.parent.resolve() == menu_dir.resolve()
-                        else None)
-            except OSError:
-                keep = None
+            names = "\n".join(path.name for path in selected)
             if existing and not messagebox.askyesno(
                     "Replace menu music",
-                    f"Replace the current custom menu tracks with:\n"
-                    f"{selected.name}\n\n"
+                    "Replace the current custom menu tracks with:\n"
+                    f"{names}\n\n"
                     "Existing files will be moved to "
                     f"{Path(make_music.MUSIC_DIR) / REMOVED_DIRNAME}."):
                 return
-            copied = []
-            if keep is None:
-                copied = copy_audio_files([selected], menu_dir)
+            copied = copy_audio_files(selected, menu_dir)
+            if not copied:
+                self.show_error("None of the selected audio files could be copied.")
+                return
+            keep = set()
+            for path in copied:
+                try:
+                    keep.add(path.resolve())
+                except OSError:
+                    pass
             moved = []
             for old in existing:
                 try:
-                    if keep is not None and old.resolve() == keep:
+                    if old.resolve() in keep:
                         continue
                 except OSError:
                     pass
                 moved += move_audio_files([old], menu_dir)
-            self.log(f"Replaced menu music with: {selected.name}")
+            self.log(f"Replaced menu music with {len(copied)} track(s).")
             if moved:
                 self.log(f"Moved {len(moved)} old menu track(s) to "
                          f"{removed_dir_for(menu_dir)}")
-            if copied:
-                self.log(f"Copied menu track: {copied[0]}")
         else:
             selected = filedialog.askopenfilenames(
                 parent=self.root,
@@ -1985,16 +1981,13 @@ class BlurMusicModderApp:
         if not tracks:
             self.show_error(
                 "No custom menu-music tracks were found.\n\n"
-                f"Use 'Choose File...' or put audio files in:\n{menu_music_dir()}")
+                f"Use 'Choose Files...' or put audio files in:\n{menu_music_dir()}")
             return None
-        if mode == "add" and len(tracks) > 28:
+        if len(tracks) > 28:
             self.show_error(
-                "At most 28 custom menu-music tracks can be added.\n\n"
+                "At most 28 custom menu-music tracks can be used.\n\n"
                 f"Remove some files from:\n{menu_music_dir()}")
             return None
-        if mode == "replace" and len(tracks) > 1:
-            self.log("Menu replace uses the first track: " + tracks[0].name)
-            tracks = tracks[:1]
         return mode, tracks
 
     def manage_songs(self):
@@ -2283,7 +2276,7 @@ class BlurMusicModderApp:
         self.log(f"Selected playlists: {[p.name for p in self.get_selected_folders()]}")
         self.log(f"Effects: {'ON' if self.effects_var.get() else 'OFF'}")
         self.log(f"High Quality: {'ON' if self.hq_var.get() else 'OFF'}")
-        self.log(f"Shuffle: {'ON' if self.shuffle_var.get() else 'OFF'}")
+        self.log("Shuffle: vanilla menu + race selectors")
         self.log(f"Menu music: {self.MENU_MODE_LABELS[menu_mode]}"
                  + (f" ({len(menu_files)} track(s))" if menu_files else ""))
         self.log("Start screen/loading: "
@@ -2300,18 +2293,17 @@ class BlurMusicModderApp:
         self.update_status("Building...")
         
         # Run build in background thread
-        self.build_thread = threading.Thread(target=self.run_build, 
-            args=(self.get_selected_folders(), 
-                  self.effects_var.get(), 
+        self.build_thread = threading.Thread(target=self.run_build,
+            args=(self.get_selected_folders(),
+                  self.effects_var.get(),
                   self.hq_var.get(),
-                  self.shuffle_var.get(),
                   menu_mode,
                   menu_files,
                   start_files),
             daemon=True)
         self.build_thread.start()
-    
-    def run_build(self, folders, effects, hq, shuffle, menu_mode, menu_files,
+
+    def run_build(self, folders, effects, hq, menu_mode, menu_files,
                   start_files):
         """Run the build process in background thread."""
         old_stdout = sys.stdout
@@ -2322,7 +2314,7 @@ class BlurMusicModderApp:
             sys.stdout = RedirectText(self.log_queue, "stdout")
             sys.stderr = RedirectText(self.log_queue, "stderr")
 
-            result = build_mod(folders=folders, effects=effects, pcm16=hq, shuffle=shuffle)
+            result = build_mod(folders=folders, effects=effects, pcm16=hq)
             menu_result = build_menu_mod(menu_mode, menu_files, hq)
             start_result = build_start_screen_mod(start_files, hq)
             sys.stdout.flush()
@@ -2343,7 +2335,6 @@ class BlurMusicModderApp:
                         "folders": [str(f) for f in folders],
                         "effects": effects,
                         "high_quality": hq,
-                        "shuffle": shuffle,
                         "menu_mode": menu_mode,
                         "menu_files": [str(f) for f in menu_files],
                         "start_files": {slot: (str(path) if path else None)
@@ -2390,10 +2381,10 @@ class BlurMusicModderApp:
         self.progress_bar.stop()
         self.update_status("Build stopped")
     
-    def reshuffle_only(self):
-        """Reshuffle existing selection without rebuilding audio."""
+    def rebuild_last(self):
+        """Rebuild and reinstall the last selection without choosing folders again."""
         if not self.last_selection_file.exists():
-            self.show_error("No previous selection to reshuffle!")
+            self.show_error("No previous selection to rebuild!")
             return
         try:
             last = json.load(open(self.last_selection_file, encoding="utf-8"))
@@ -2408,19 +2399,19 @@ class BlurMusicModderApp:
             return
         if not self._packed_ready():
             return
-        
+
         self.set_build_state(False)
         self.stop_build = False
         self.show_stop_button()
         self.clear_log()
-        self.log("Reshuffling existing selection...")
+        self.log("Rebuilding the last selection...")
         if self.packed_root:
             self.log(f"Packed copy: {self.packed_root} (auto-patch)")
-        
-        self.build_thread = threading.Thread(target=self.run_reshuffle, daemon=True)
+
+        self.build_thread = threading.Thread(target=self.run_rebuild, daemon=True)
         self.build_thread.start()
-    
-    def run_reshuffle(self):
+
+    def run_rebuild(self):
         old_stdout = sys.stdout
         old_stderr = sys.stderr
         packed_error = None
@@ -2429,15 +2420,12 @@ class BlurMusicModderApp:
             sys.stderr = RedirectText(self.log_queue, "stderr")
 
             last = json.load(open(self.last_selection_file, encoding="utf-8"))
-            self.log("Reshuffling existing selection...")
+            self.log("Rebuilding the last selection...")
             build_mod(last["folders"],
-                      effects=last["effects"],
-                      pcm16=last.get("high_quality", False),
-                      shuffle=True)
+                      effects=last.get("effects", True),
+                      pcm16=last.get("high_quality", False))
             menu_mode = last.get("menu_mode", "keep")
             menu_files = self.menu_tracks()
-            if menu_mode == "replace":
-                menu_files = menu_files[:1]
             menu_result = build_menu_mod(
                 menu_mode, menu_files, last.get("high_quality", False))
             start_files, _start_replaced = self.start_slot_summary()
@@ -2455,7 +2443,7 @@ class BlurMusicModderApp:
                     log.exception("packed copy patch failed")
 
             if not self.stop_build:
-                self.log_queue.put(("success", f"Reshuffled and installed into {install_root}"))
+                self.log_queue.put(("success", f"Rebuilt and installed into {install_root}"))
                 self.log_queue.put(("success", menu_result))
                 self.log_queue.put(("success", start_result))
                 if self.packed_root:
@@ -2473,8 +2461,8 @@ class BlurMusicModderApp:
                             "copy was not updated."))
 
         except BaseException as e:
-            log.exception("reshuffle failed")
-            self.log_queue.put(("error", f"\nReshuffle failed: {e}"))
+            log.exception("rebuild failed")
+            self.log_queue.put(("error", f"\nRebuild failed: {e}"))
             import traceback
             self.log_queue.put(("log", traceback.format_exc()))
         finally:
@@ -2485,7 +2473,7 @@ class BlurMusicModderApp:
     def set_build_state(self, enabled):
         """Enable/disable buttons during build."""
         state = "normal" if enabled else "disabled"
-        for btn in [self.build_btn, self.reshuffle_btn, self.open_test_btn,
+        for btn in [self.build_btn, self.rebuild_btn, self.open_test_btn,
                     self.refresh_btn, self.add_folder_btn,
                     self.manage_songs_btn, self.open_music_dir_btn,
                     self.change_game_btn, self.change_source_btn,
@@ -2506,7 +2494,7 @@ class BlurMusicModderApp:
     
     def show_stop_button(self):
         self.build_btn.pack_forget()
-        self.reshuffle_btn.pack_forget()
+        self.rebuild_btn.pack_forget()
         self.open_test_btn.pack_forget()
         self.stop_btn.pack(side="left", padx=10, expand=True)
         self.progress_bar.start()
@@ -2514,7 +2502,7 @@ class BlurMusicModderApp:
     def hide_stop_button(self):
         self.stop_btn.pack_forget()
         self.build_btn.pack(side="left", padx=10, expand=True)
-        self.reshuffle_btn.pack(side="left", padx=10, expand=True)
+        self.rebuild_btn.pack(side="left", padx=10, expand=True)
         self.open_test_btn.pack(side="left", padx=10, expand=True)
         self.progress_bar.stop()
     
