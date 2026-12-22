@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0 - 2026-12-22
+
+- Added music packs. **Export Pack** saves the ticked playlists, custom menu
+  music, start-screen and loading clips, and the effects and quality settings
+  into one `.blurmusic` file, songs included. **Import Pack** loads one.
+- Imported playlists arrive as new folders and are ticked, ready for
+  **Build & Install**. Menu songs and clips that a pack replaces are moved to
+  `.removed`, not deleted.
+- A pack is checked before anything changes: only audio files are unpacked, only
+  into `Blur_musiques`, and a damaged pack changes nothing.
+- Exporting and importing show real progress and can be stopped.
+- The `--selftest` check now also round-trips a music pack.
+- Added unit tests in `BlurMusicModder\tests`, run by the GitHub workflow.
+- The Windows build is now downloaded from the Releases page; the zip is no
+  longer part of the repository.
+
 ## 1.4.1 - 2026-12-05
 
 - Race music now always uses Blur's vanilla controller selector draw

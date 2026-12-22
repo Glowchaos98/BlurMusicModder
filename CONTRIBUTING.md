@@ -28,11 +28,39 @@ backend at `..\blur-re-main`, so keep the repository layout intact.
 
 - `BlurMusicModder\main.py` - Tk/CustomTkinter GUI, workspace detection,
   install/restore workflow, packed-pak patching.
+- `BlurMusicModder\blurmusic.py` - the `.blurmusic` pack format: export, checks,
+  import. Standard library only, no GUI.
+- `BlurMusicModder\pack_dialogs.py` - the Export and Import windows. It must not
+  import `main`, which runs as `__main__`.
+- `BlurMusicModder\tests\` - unit tests for both.
 - `blur-re-main\make_music.py` - audio build pipeline and controller changes.
 - `blur-re-main\blurbaf.py` - BAF format, PS-ADPCM encode/decode, wave
   replacement.
 - `blur-re-main\music_menu.py` - menu-music modes.
 - `blur-re-main\blurpak.py` - 2KAP pak reader.
+
+## Run the tests
+
+```bat
+cd BlurMusicModder
+python -m unittest discover -s tests
+```
+
+They use temporary folders and made-up songs, so no game files, music, or ffmpeg
+are needed.
+
+## Music pack format
+
+A `.blurmusic` file is a zip with a `manifest.json` (name, author, options, and
+which entry is which song). Rules to keep:
+
+- A pack comes from a stranger. Every name goes through `safe_name`, output paths
+  are built by the app (never taken from the zip), only audio files come out, and
+  nothing is applied until every file has passed.
+- Imports never delete: whatever makes way goes to `Blur_musiques\.removed`.
+- No folder paths or personal details in a pack.
+- Raise `FORMAT_VERSION` only when an older app would read a new pack wrongly.
+  Older apps refuse newer versions with a message asking for an update.
 
 ## Start-screen timing rules
 
@@ -96,21 +124,24 @@ Before opening a pull request or publishing a release:
 8. Close Blur and the modder before copying or zipping release files.
 9. Do not include `%LOCALAPPDATA%` config, logs, game data, or backups in a
    release archive.
+10. Export a pack, import it into a copy of the game folder with an empty
+    `Blur_musiques`, and build from it.
 
 ## Release packaging
 
 1. Update `APP_VERSION` in `BlurMusicModder\main.py` and `CHANGELOG.md`.
 2. Keep the two backend copies hash-identical: `blur-re-main\` and
-   `BlurMusicModder-GitHub\blur-re-main\`.
+   `BlurMusicModder-GitHub\blur-re-main\`. Run the tests.
 3. Rebuild the executable with `build_exe.py` from the GitHub-ready tree.
 4. Smoke-test the built exe from `dist\BlurMusicModder\`.
 5. Zip the `BlurMusicModder` folder into
    `release\BlurMusicModder-<version>-win64.zip`.
 6. Update `release\README.md`, `release\README_FIRST.txt`, and
    `release\SHA256SUMS.txt` with the new filename and SHA-256 checksum.
-7. The prepared archive is in `release/` for local sharing. For GitHub, attach
-   it as a Release asset if you prefer not to commit the ~57 MB zip to the
-   source history; `.gitignore` allows either approach.
+7. Publish a GitHub Release tagged `v<version>` and attach the zip to it. Do not
+   commit the zip (`.gitignore` excludes it). The download links in the READMEs
+   point at the latest release, so publish it as a normal release, not a
+   pre-release.
 
 ## Code style
 

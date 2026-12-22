@@ -12,15 +12,19 @@ import shutil
 import struct
 import threading
 import subprocess
+import tempfile
 import queue
 import time
 import zlib
 from pathlib import Path
 from datetime import datetime
 
+import blurmusic
+import pack_dialogs
+
 # ─── Configuration ──────────────────────────────────────────────
 APP_NAME = "Blur Music Modder"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 WINDOW_WIDTH = 900
 WINDOW_HEIGHT = 700
 
@@ -189,7 +193,7 @@ MENU_MUSIC_DIRNAME = "_menu_music"
 START_MUSIC_DIRNAME = "_start_music"
 REMOVED_DIRNAME = ".removed"
 RESERVED_MUSIC_DIRS = (MENU_MUSIC_DIRNAME, START_MUSIC_DIRNAME,
-                       REMOVED_DIRNAME, "_removed")
+                       REMOVED_DIRNAME, "_removed", blurmusic.STAGING_DIR)
 START_SLOT_ORDER = ("opening", "press_start", "press_start_fill", "loading")
 START_SLOT_LABELS = {
     "opening": "Opening theme (96s loop)",
@@ -1264,6 +1268,7 @@ class BlurMusicModderApp:
         self.build_thread = None
         self.stop_build = False
         self.scan_playlists()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.process_log_queue()
     
     def setup_window(self):
@@ -1304,6 +1309,8 @@ class BlurMusicModderApp:
             "keep", "add", "replace", "remove") else "keep"
         self.song_manager = None
         self.start_screen_dialog = None
+        self.pack_dialog = None
+        self.pack_cancel = None         # set while a music pack job runs
         self.refresh_workspace_paths()
 
     def refresh_workspace_paths(self):
@@ -1350,6 +1357,13 @@ class BlurMusicModderApp:
             f"{APP_NAME} v{APP_VERSION}", 
             font_size=20, bold=True)
         title_label.pack(side="left", padx=10)
+
+        self.export_pack_btn = self.create_button(header_frame, "📤 Export Pack",
+            command=self.export_pack_clicked, width=120, height=28)
+        self.export_pack_btn.pack(side="right", padx=(8, 10))
+        self.import_pack_btn = self.create_button(header_frame, "📥 Import Pack",
+            command=self.import_pack_clicked, width=120, height=28)
+        self.import_pack_btn.pack(side="right")
         
         subtitle = self.create_label(header_frame,
             "Custom music modding for Blur (2010)",
@@ -2022,6 +2036,251 @@ class BlurMusicModderApp:
         else:
             self.show_error(f"Folder not found:\n{target}")
 
+    # ─── Music Packs (.blurmusic) ───────────────────────────────
+
+    def _pack_window_open(self):
+        if self.pack_dialog is not None:
+            try:
+                if self.pack_dialog.win.winfo_exists():
+                    self.pack_dialog.win.lift()
+                    self.pack_dialog.win.focus_force()
+                    return True
+            except Exception:
+                pass
+            self.pack_dialog = None
+        return False
+
+    def _last_built_folders(self):
+        try:
+            last = json.loads(self.last_selection_file.read_text(encoding="utf-8"))
+            return {Path(folder) for folder in last.get("folders", [])}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return set()
+
+    def _playlist_choices(self):
+        """Playlists that can be shared, ticked like the current setup."""
+        music_dir = Path(make_music.MUSIC_DIR)
+        music_dir.mkdir(parents=True, exist_ok=True)
+        found = []
+        for path, label in self._playlist_entries(music_dir):
+            files = audio_files_in(path)
+            game_tracks = path != music_dir and "original" in path.name.lower()
+            if files or game_tracks:
+                found.append((path, label, files))
+        paths = {path for path, _label, _files in found}
+        # What is ticked now; failing that, the last build; failing that, all.
+        ticked = ((set(self.get_selected_folders()) & paths)
+                  or (self._last_built_folders() & paths) or paths)
+        return [pack_dialogs.PlaylistChoice(
+                    path, label, len(files), sum(f.stat().st_size for f in files),
+                    path in ticked)
+                for path, label, files in found]
+
+    def _build_pack_source(self, choices):
+        """Turn the export window's ticks and the app's settings into a pack."""
+        music_dir = Path(make_music.MUSIC_DIR)
+        playlists = []
+        for path in choices["playlists"]:
+            files = audio_files_in(path)
+            if path == music_dir:
+                playlists.append(blurmusic.Playlist("Loose tracks", files, loose=True))
+            else:
+                playlists.append(blurmusic.Playlist(
+                    path.name, files,
+                    game_tracks=not files and "original" in path.name.lower()))
+        menu = None
+        if choices["menu"]:
+            mode = self.menu_mode_key
+            menu = (mode, self.menu_tracks() if mode in ("add", "replace") else [])
+        return blurmusic.PackSource(
+            name=choices["name"], author=choices["author"],
+            effects=self.effects_var.get(), high_quality=self.hq_var.get(),
+            playlists=playlists, menu=menu,
+            start=start_slot_files() if choices["start"] else None)
+
+    def export_pack_clicked(self):
+        if not self._ensure_not_building() or self._pack_window_open():
+            return
+        mode = self.menu_mode_key
+        menu_files = self.menu_tracks() if mode in ("add", "replace") else []
+        start_files = [path for path in start_slot_files().values() if path]
+        self.pack_dialog = pack_dialogs.ExportPackDialog(
+            self.root,
+            playlists=self._playlist_choices(),
+            menu_label=self.MENU_MODE_LABELS[mode],
+            menu_count=len(menu_files),
+            menu_size=sum(f.stat().st_size for f in menu_files),
+            menu_enabled=mode == "remove" or bool(menu_files),
+            start_count=len(start_files),
+            start_size=sum(f.stat().st_size for f in start_files),
+            default_name="My Blur music",
+            on_export=self._on_export_choices)
+
+    def _on_export_choices(self, choices, window):
+        """Ask where to save. False keeps the export window open."""
+        name = choices["name"] or "My Blur music"
+        options = {
+            "parent": window, "title": "Save music pack",
+            "defaultextension": blurmusic.EXTENSION,
+            "filetypes": [("Blur music pack", "*" + blurmusic.EXTENSION)],
+            "initialfile": (blurmusic.safe_name(name, 80) or "My Blur music")
+                           + blurmusic.EXTENSION,
+        }
+        folder = load_config().get("pack_dir")
+        if folder and Path(folder).is_dir():
+            options["initialdir"] = folder
+        destination = filedialog.asksaveasfilename(**options)
+        if not destination:
+            return False
+        destination = Path(destination)
+        choices = dict(choices, name=choices["name"] or destination.stem)
+        self._start_export(self._build_pack_source(choices), destination)
+        return True
+
+    def _start_export(self, source, destination):
+        destination = Path(destination)
+        self.log(f"Exporting a music pack to {destination}")
+
+        def job(progress, cancel):
+            return blurmusic.export_pack(source, destination, app_version=APP_VERSION,
+                                         progress=progress, cancel=cancel)
+
+        def done(path):
+            save_config(pack_dir=str(path.parent))
+            size = blurmusic.format_size(path.stat().st_size)
+            self.log(f"Music pack saved ({size}): {path}")
+            self.show_info(f"Music pack saved ({size}):\n{path}\n\n"
+                           "Share this file. Others load it with Import Pack.")
+
+        self._run_pack_job("Exporting", job, done)
+
+    def import_pack_clicked(self):
+        if not self._ensure_not_building() or self._pack_window_open():
+            return
+        options = {
+            "parent": self.root, "title": "Import a music pack",
+            "filetypes": [("Blur music pack", "*" + blurmusic.EXTENSION),
+                          ("All files", "*.*")],
+        }
+        folder = load_config().get("pack_dir")
+        if folder and Path(folder).is_dir():
+            options["initialdir"] = folder
+        selected = filedialog.askopenfilename(**options)
+        if not selected:
+            return
+        try:
+            info = blurmusic.read_pack(selected)
+        except blurmusic.PackError as exc:
+            log.warning("could not read pack %s", selected, exc_info=True)
+            self.show_error(str(exc))
+            return
+        save_config(pack_dir=str(Path(selected).parent))
+        self.pack_dialog = pack_dialogs.ImportPackDialog(
+            self.root, info=info, menu_labels=self.MENU_MODE_LABELS,
+            on_import=lambda choices: self._start_import(info, choices))
+
+    def _start_import(self, info, choices):
+        self.log(f"Importing music pack '{info.name}' from {info.path}")
+        if not any(choices[part] for part in ("playlists", "menu", "start")):
+            self._apply_import(blurmusic.ImportResult(), info, choices)   # settings only
+            return
+
+        def job(progress, cancel):
+            return blurmusic.import_pack(
+                info, make_music.MUSIC_DIR, move_aside=move_audio_files,
+                playlists=choices["playlists"], menu=choices["menu"],
+                start=choices["start"], progress=progress, cancel=cancel)
+
+        self._run_pack_job("Importing", job,
+                           lambda result: self._apply_import(result, info, choices))
+
+    def _apply_import(self, result, info, choices):
+        """Show the imported setup in the window, ready for Build & Install."""
+        self.scan_playlists()
+        if result.playlist_dirs:
+            wanted = set(result.playlist_dirs)
+            for path, var in self.playlist_vars.items():
+                var.set(path in wanted)
+            self.log("Ticked playlists: "
+                     + ", ".join(path.name for path in result.playlist_dirs))
+        if result.menu_mode:
+            self.menu_mode_key = result.menu_mode
+            self.menu_mode_var.set(self.MENU_MODE_LABELS[result.menu_mode])
+            save_config(menu_mode=result.menu_mode)
+            self._update_menu_controls()
+            self.log(f"Menu music: {self.MENU_MODE_LABELS[result.menu_mode]}")
+        if choices["options"]:
+            self.effects_var.set(info.effects)
+            self.hq_var.set(info.high_quality)
+            self.log(f"Effects: {'ON' if info.effects else 'OFF'}, "
+                     f"High Quality: {'ON' if info.high_quality else 'OFF'}")
+        self.refresh_menu_status()
+        self.refresh_start_status()
+        if result.start_replaced or result.start_cleared:
+            self.log(f"Start screen: {result.start_replaced} clip(s) from the pack, "
+                     f"{result.start_cleared} back to original")
+        if result.moved:
+            self.log(f"Moved {len(result.moved)} of your previous file(s) to "
+                     f"{Path(make_music.MUSIC_DIR) / REMOVED_DIRNAME}")
+        self.show_info(f"Imported '{info.name}'.\n\n"
+                       "Click Build & Install to put it in the game.")
+
+    def _run_pack_job(self, label, job, on_done):
+        """Run an export or import on a worker thread, with progress and Stop."""
+        cancel = threading.Event()
+        self.pack_cancel = cancel
+        self.stop_build = False
+        self.set_build_state(False)
+        self.show_stop_button()
+        self.progress_bar.stop()            # real progress, not the spinner
+        self._set_progress(0)
+        self.update_status(f"{label}...")
+        shown = [-1]
+
+        def progress(done, total, name):
+            percent = done * 100 // total if total else 100
+            if percent != shown[0]:
+                shown[0] = percent
+                self.log_queue.put(
+                    ("progress", (percent / 100, f"{label} {percent}%  {name}")))
+
+        def worker():
+            status, outcome = "Ready.", None
+            try:
+                outcome = ("pack_done", (on_done, job(progress, cancel)))
+            except blurmusic.PackCancelled:
+                status = f"{label} cancelled."
+                outcome = ("log", status)
+            except blurmusic.PackError as exc:
+                log.warning("%s failed", label, exc_info=True)
+                status = f"{label} failed."
+                outcome = ("pack_error", str(exc))
+            except Exception as exc:
+                log.exception("%s failed", label)
+                status = f"{label} failed."
+                outcome = ("pack_error", f"{label} failed:\n{exc}")
+            finally:
+                self.log_queue.put(("done", status))    # re-enable the window first
+                if outcome:
+                    self.log_queue.put(outcome)
+
+        # Stored as the build thread so every "is a build running?" guard applies.
+        self.build_thread = threading.Thread(target=worker, daemon=True)
+        self.build_thread.start()
+
+    def _set_progress(self, fraction):
+        if HAS_CUSTOMTKINTER:
+            self.progress_bar.set(fraction)
+        else:
+            self.progress_bar.config(mode="determinate", value=fraction * 100)
+
+    def on_close(self):
+        """Stop a running pack job first, so no half-written file is left."""
+        if self.pack_cancel is not None:
+            self.pack_cancel.set()
+            self.build_thread.join(timeout=10)
+        self.root.destroy()
+
     # ─── Folder Selection ───────────────────────────────────────
 
     def _build_running(self):
@@ -2030,7 +2289,7 @@ class BlurMusicModderApp:
     def _ensure_not_building(self):
         if self._build_running():
             self.show_warning(
-                "A build is running. Wait for it to finish before changing folders.")
+                "A build or music pack job is running. Wait for it to finish first.")
             return False
         return True
 
@@ -2374,6 +2633,11 @@ class BlurMusicModderApp:
             self.log_queue.put(("done", "Packed patch failed." if packed_error else None))
     
     def stop_build_process(self):
+        if self.pack_cancel is not None:
+            # The worker reports back when it has cleaned up.
+            self.pack_cancel.set()
+            self.log("⏹ Cancelling...")
+            return
         self.stop_build = True
         self.log("⏹ Stopping build...")
         self.set_build_state(True)
@@ -2480,7 +2744,8 @@ class BlurMusicModderApp:
                     self.change_packed_btn, self.clear_packed_btn,
                     self.restore_btn, self.restore_packed_btn,
                     self.menu_choose_btn, self.menu_open_btn,
-                    self.start_screen_btn]:
+                    self.start_screen_btn, self.export_pack_btn,
+                    self.import_pack_btn]:
             if HAS_CUSTOMTKINTER:
                 btn.configure(state=state)
             else:
@@ -2519,7 +2784,24 @@ class BlurMusicModderApp:
                     self.append_log(message, "success")
                 elif msg_type == "error":
                     self.append_log(message, "error")
+                elif msg_type == "progress":
+                    fraction, text = message
+                    self._set_progress(fraction)
+                    self.update_status(text)
+                elif msg_type == "pack_done":
+                    callback, result = message
+                    try:
+                        callback(result)
+                    except Exception as exc:
+                        log.exception("could not finish the music pack job")
+                        self.show_error(str(exc))
+                elif msg_type == "pack_error":
+                    self.append_log(message, "error")
+                    self.show_error(message)
                 elif msg_type == "done":
+                    if self.pack_cancel is not None:
+                        self.pack_cancel = None
+                        self._set_progress(0)
                     self.set_build_state(True)
                     self.hide_stop_button()
                     if self.stop_build:
@@ -3048,6 +3330,35 @@ def ask_source_root():
     return None
 
 
+def run_selftest():
+    """Check the bundled parts work: the audio encoder and music packs."""
+    try:
+        import numpy as np
+        import blurbaf
+        # The same PS-ADPCM path the build uses: proves numpy/numba/blurbaf work.
+        pcm = (np.sin(np.arange(48000) * 0.05) * 2000).astype("<i2").reshape(-1, 2)
+        data = blurbaf.encode_psx(pcm)
+        log.info("selftest ok: encoded %d bytes of PS-ADPCM", len(data))
+
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            song = temp / "tone.wav"
+            song.write_bytes(b"RIFF\0\0\0\0WAVE" + pcm.tobytes())
+            pack = blurmusic.export_pack(
+                blurmusic.PackSource("selftest",
+                                     playlists=[blurmusic.Playlist("Test", [song])]),
+                temp / ("selftest" + blurmusic.EXTENSION), app_version=APP_VERSION)
+            result = blurmusic.import_pack(blurmusic.read_pack(pack), temp / "music",
+                                           move_aside=lambda paths, folder: [])
+            if (result.playlist_dirs[0] / song.name).read_bytes() != song.read_bytes():
+                raise RuntimeError("the music pack round trip changed a song")
+        log.info("selftest ok: music pack round trip")
+        return 0
+    except Exception:
+        log.exception("selftest failed")
+        return 1
+
+
 def main():
     log.info("starting %s %s (frozen=%s)", APP_NAME, APP_VERSION, getattr(sys, "frozen", False))
 
@@ -3137,18 +3448,7 @@ def main():
         log.warning("could not create %s", make_music.MUSIC_DIR)
 
     if "--selftest" in sys.argv:
-        # Encodes a short tone with the same PS-ADPCM path the build uses.
-        # Verifies that numpy/numba/blurbaf work inside the frozen bundle.
-        try:
-            import numpy as np
-            import blurbaf
-            pcm = (np.sin(np.arange(48000) * 0.05) * 2000).astype("<i2").reshape(-1, 2)
-            data = blurbaf.encode_psx(pcm)
-            log.info("selftest ok: encoded %d bytes of PS-ADPCM", len(data))
-            return 0
-        except Exception:
-            log.exception("selftest failed")
-            return 1
+        return run_selftest()
 
     try:
         app = BlurMusicModderApp()

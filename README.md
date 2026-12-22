@@ -6,7 +6,7 @@ A Windows desktop app that replaces Blur's race and menu music with your own tra
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-> **Download:** the ready-to-run Windows build is in [`release/BlurMusicModder-1.4.1-win64.zip`](release/BlurMusicModder-1.4.1-win64.zip). Extract the whole archive and run `BlurMusicModder.exe`. See [release/README.md](release/README.md) for the SHA-256 checksum and run notes. The source code and build scripts are in this repository for anyone who wants to test changes or modify the tool.
+> **Download:** get `BlurMusicModder-1.5.0-win64.zip` from the [latest release](../../releases/latest). Extract the whole archive and run `BlurMusicModder.exe`. See [release/README.md](release/README.md) for the SHA-256 checksum and run notes. The source code and build scripts are in this repository for anyone who wants to test changes or modify the tool.
 
 This repository does **not** contain Blur game files or copyrighted music. You need your own legal copy of Blur and an extracted source folder.
 
@@ -15,6 +15,7 @@ This repository does **not** contain Blur game files or copyrighted music. You n
 - **Simple GUI** - pick playlist folders, click once, done.
 - **Folder pickers** - change the game folder, pristine data folder, and optional packed copy from the window; no config editing.
 - **Playlist folders** - every subfolder is a playlist; select several to combine them.
+- **Music packs** - export your music setup, songs included, to one `.blurmusic` file, and load packs other people made.
 - **Manage Songs** - add, replace, or remove individual songs in a playlist. Removed songs are moved to `.removed`, not deleted.
 - **Menu music control** - keep the original menu loop, add custom looping tracks, replace the rotation with one or more custom tracks, or remove menu music entirely.
 - **Start-screen and loading music control** - replace the four clips independently: opening theme, Press Start loop, transition fill, and loading-screen loop.
@@ -83,7 +84,7 @@ Use **Restore Packed Paks** to put them back. The app leaves `finalsubmix.dat` u
 5. Open the music directory (`<game>\Blur_musiques`), create a folder per playlist, and drop your audio files in it. Use **Manage Songs** to add, replace, or remove songs later.
 6. Optional: put custom menu tracks in `_menu_music` and choose a menu-music mode.
 7. Optional: click **Start screen > Customize...** to replace any of the four start-screen/loading clips.
-8. Select the playlists in the app and click **Build & Install**.
+8. Select the playlists in the app and click **Build & Install**. To use a shared setup instead, click **Import Pack** first.
 9. Close Blur if it is running, then start the game.
 
 ## Playlists
@@ -169,6 +170,58 @@ Each slot is optional and independent:
 
 Both menu banks are rebuilt on every build, so clearing a slot restores the original start-screen or loading audio. The loading clip travels in `menumusic_ns.baf`, which is also patched into both controller paks for a packed copy.
 
+## Music packs (.blurmusic)
+
+A `.blurmusic` file holds a whole music setup, songs included, so you can pass it
+around and anyone with this app can load it. **Export Pack** and **Import Pack**
+are at the top right of the window.
+
+A pack can hold:
+
+- the playlists you tick;
+- your custom menu songs and the menu-music mode;
+- your start-screen and loading clips;
+- the **Game Effects** and **High Quality** settings.
+
+It holds no game files, no folder paths, and no personal details apart from the
+pack name and the author name you type. The songs keep their file names and tags.
+
+### Export a pack
+
+1. Set the app up the way you want to share it.
+2. Click **Export Pack**.
+3. Name the pack, add your name if you like, and tick what to include. The
+   playlists you have ticked (otherwise those from your last build) are already
+   selected, and the window shows the total size.
+4. Click **Export...** and choose where to save.
+
+A pack contains the songs themselves, so only share music you have the right to
+share. A large collection makes a large file: the window warns you above 2 GB,
+which is more than a GitHub release accepts for one file.
+
+### Import a pack
+
+1. Click **Import Pack** and choose the `.blurmusic` file.
+2. Untick anything you do not want.
+3. Click **Import**, then **Build & Install**.
+
+What an import changes:
+
+- **Playlists** arrive as their own folders in `Blur_musiques` and are ticked for
+  you. Your own playlists are left alone: if you have a different folder with the
+  same name, the new one gets a number, such as `Rock (2)`. Songs the author kept
+  directly in `Blur_musiques` arrive in a folder named after the pack.
+- **Menu music** takes the pack's mode. With **Add** or **Replace**, the pack's
+  menu songs take the place of yours.
+- **Start screen** ends up as the author had it, so a slot they left original goes
+  back to the original clip. A pack without custom clips does not touch yours.
+- Menu songs and clips that make way are moved to `Blur_musiques\.removed`, not
+  deleted.
+
+A pack from someone else is treated as untrusted. Only audio files come out of
+it, only into `Blur_musiques`, and nothing changes unless every file in it passes
+the check.
+
 ## Options
 
 - **Game Effects** - keeps Blur's in-race filters (power-up ducking, wreck muffle, nitro low-pass). Leave it on for the normal game feel.
@@ -242,6 +295,9 @@ If a `blur-re-main` folder is present next to the exe or one level above it, tha
 | Start-screen or loading clip did not change | Open **Start screen > Customize...** and check that the slot shows the file name. Files must be named `opening.*`, `press_start.*`, `press_start_fill.*`, or `loading.*` in `_start_music`. |
 | Start-screen changes missing in the packed copy | Run **Build & Install** again; the patch now updates `\audio\menumusic_ns.baf` in both controller paks as well as `\menumusic.baf` in `root_streaming.pak`. |
 | Music sounds wrong or too quiet | Rebuild with **High Quality** enabled, and check that each source file plays correctly. |
+| Imported a pack but the game sounds the same | Importing only fills in your music folders and settings. Click **Build & Install**. |
+| "That .blurmusic file is damaged or incomplete" | Download or copy the file again. |
+| "This pack was made by a newer version" | Update Blur Music Modder, then import it again. |
 | Want the original music back | Click **Restore Original Music** for loose files or **Restore Packed Paks** for a packed copy. |
 
 Environment variables can override detection:
@@ -256,6 +312,9 @@ Environment variables can override detection:
 BlurMusicModder-GitHub\
 ├── BlurMusicModder\        GUI source and PyInstaller build scripts
 │   ├── main.py
+│   ├── blurmusic.py        .blurmusic pack format
+│   ├── pack_dialogs.py     Export and Import windows
+│   ├── tests\
 │   ├── icon.ico
 │   ├── build_exe.py
 │   ├── build.bat
@@ -266,7 +325,7 @@ BlurMusicModder-GitHub\
 │   ├── music_menu.py
 │   ├── blurbaf.py
 │   └── blurpak.py
-├── release\                Ready-to-run Windows build (zip)
+├── release\                Run notes and checksum (the zip is on the Releases page)
 ├── CONTRIBUTING.md         Development and release notes
 └── LICENSE
 ```
@@ -286,6 +345,13 @@ python main.py
 ```
 
 Or use `run.bat`, which installs missing Python dependencies and starts the GUI.
+
+Run the tests (no game files or music needed):
+
+```bat
+cd BlurMusicModder
+python -m unittest discover -s tests
+```
 
 To rebuild the standalone executable:
 
